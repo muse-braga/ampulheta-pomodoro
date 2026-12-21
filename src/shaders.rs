@@ -1,8 +1,8 @@
 //! Shaders WGSL e fonte bitmap 5x7 do overlay.
 //!
 //! Iluminação: janela suave fixa (softbox procedural) à esquerda,
-//! ambiente procedural para reflexos do latão e do vidro. Saída sempre
-//! em alfa pré-multiplicado sobre fundo transparente.
+//! ambiente procedural para reflexos do metal preto e do vidro. Saída
+//! sempre em alfa pré-multiplicado sobre fundo transparente.
 
 /// Uniformes compartilhados do passe 3D (layout espelhado em render.rs).
 pub const SHADER_3D: &str = r#"
@@ -148,26 +148,34 @@ fn shade(in: VsOut) -> vec4<f32> {
     var refl_scale = -1.0; // <0: padrão conforme metallic
 
     if (mat < 0.5) {
-        // ---- madeira escura com veio procedural ----
-        let grain_long = fbm(vec3<f32>(in.aux.y * 14.0, in.aux.z * 2.2, obj.y * 1.5));
-        let rings = 0.5 + 0.5 * sin(length(obj.xz) * 68.0 + fbm(obj * 4.0) * 9.0);
+        // ---- madeira média/escura das placas, veio ao longo de X ----
+        // Faces laterais: faixas horizontais variando com Y; tampas:
+        // faixas variando com Z. Ruído deforma as faixas (veio real).
+        let warp = fbm(obj * vec3<f32>(2.2, 0.8, 2.2)) * 1.6;
+        let side_bands = 0.5 + 0.5 * sin(obj.y * 64.0 + warp * 7.0
+                         + fbm(vec3<f32>(obj.x * 3.0, 0.0, obj.z * 3.0)) * 5.0);
+        let top_bands = 0.5 + 0.5 * sin(obj.z * 52.0 + warp * 6.0
+                        + fbm(vec3<f32>(obj.x * 2.5, 4.0, 0.0)) * 4.0);
         let end_grain = smoothstep(0.55, 0.9, abs(n.y));
-        let grain = mix(grain_long, 0.5 + (rings - 0.5) * 0.45, end_grain * 0.8);
-        let streak = fbm(vec3<f32>(in.aux.y * 42.0, in.aux.z * 3.0, 3.7));
-        let dark = vec3<f32>(0.075, 0.040, 0.020);
-        let mid = vec3<f32>(0.210, 0.115, 0.055);
-        let light = vec3<f32>(0.380, 0.230, 0.120);
-        m.albedo = mix(dark, mid, smoothstep(0.25, 0.75, grain));
-        m.albedo = mix(m.albedo, light, smoothstep(0.62, 0.92, streak) * 0.55 * (1.0 - end_grain * 0.8));
-        m.roughness = 0.46 + 0.22 * grain;
+        let bands = mix(side_bands, top_bands, end_grain);
+        let streak = fbm(vec3<f32>(obj.x * 1.6, obj.y * 26.0, obj.z * 26.0));
+        let dark = vec3<f32>(0.085, 0.042, 0.018);
+        let mid = vec3<f32>(0.185, 0.095, 0.042);
+        let light = vec3<f32>(0.340, 0.200, 0.100);
+        m.albedo = mix(dark, mid, 0.25 + 0.55 * smoothstep(0.15, 0.85, bands));
+        m.albedo = mix(m.albedo, light, smoothstep(0.55, 0.95, streak) * 0.35);
+        // Poros finos do veio.
+        m.albedo *= 0.92 + 0.16 * noise3(obj * vec3<f32>(8.0, 90.0, 90.0));
+        m.roughness = 0.42 + 0.20 * bands;
         m.metallic = 0.0;
     } else if (mat < 1.5) {
-        // ---- latão ----
-        let patina = fbm(obj * 9.0);
-        m.albedo = mix(vec3<f32>(0.52, 0.34, 0.13), vec3<f32>(0.83, 0.60, 0.28),
-                       smoothstep(0.3, 0.8, patina));
-        m.roughness = 0.24 + 0.20 * patina;
-        m.metallic = 1.0;
+        // ---- metal preto fosco das hastes, porcas e pés ----
+        let wear = fbm(obj * 14.0);
+        m.albedo = mix(vec3<f32>(0.010, 0.010, 0.011),
+                       vec3<f32>(0.035, 0.035, 0.038),
+                       smoothstep(0.3, 0.85, wear));
+        m.roughness = 0.42 + 0.20 * wear;
+        m.metallic = 0.65;
     } else if (mat < 2.5) {
         // ---- vidro claro: fresnel + especular + refração fake ----
         let wobble = vec3<f32>(
@@ -188,60 +196,53 @@ fn shade(in: VsOut) -> vec4<f32> {
         // silhueta continuar legível sobre fundo transparente.
         let rim = pow(1.0 - ndvg, 3.0);
         // Janela refletida amortecida: reflexo de vidro, não espelho.
-        let refl = env_color_scaled(reflect(-v, ng), 0.34);
+        let refl = env_color_scaled(reflect(-v, ng), 0.20);
         let spec = pow(clamp(dot(ng, h), 0.0, 1.0), 340.0) * 1.05
                  + pow(clamp(dot(ng, h), 0.0, 1.0), 60.0) * 0.06;
         // Faixa vertical de destaque típica de vidro soprado.
         let streak = smoothstep(0.90, 0.995, dot(reflect(-v, ng),
                          normalize(vec3<f32>(-0.62, 0.25, 0.74)))) * 0.20;
         let tint = vec3<f32>(0.94, 0.99, 0.97);
-        let col = (refl * (0.010 + 0.30 * fres + 0.09 * rim)
+        let col = (refl * (0.006 + 0.34 * fres + 0.10 * rim)
                  + vec3<f32>(spec) + vec3<f32>(streak)) * tint;
-        let alpha = clamp(0.008 + 0.34 * fres + 0.15 * rim
+        let alpha = clamp(0.004 + 0.30 * fres + 0.13 * rim
                         + spec * 0.35 + streak * 0.18, 0.0, 0.72);
         return finish(col, alpha);
     } else if (mat < 3.5) {
-        // ---- areia dourada natural ----
-        // Dourada e saturada (azul bem abaixo do vermelho), sem
-        // puxar para o laranja: verde fica perto de 0.6 do vermelho.
+        // ---- areia preta fina ----
+        // Quase preta, com variação de grão e brilhos pontuais
+        // cinzentos para a superfície não virar mancha chapada.
         let grain = fbm(obj * 26.0);
-        let fine = noise3(obj * 150.0);
-        let dark = vec3<f32>(0.255, 0.128, 0.034);
-        let mid = vec3<f32>(0.545, 0.328, 0.098);
-        let light = vec3<f32>(0.820, 0.555, 0.215);
-        m.albedo = mix(dark, mid, smoothstep(0.18, 0.72, grain));
-        m.albedo = mix(m.albedo, light, smoothstep(0.50, 0.95, fine) * 0.65);
-        // Grão visível: modulação média + grãos escuros pontuais.
-        m.albedo *= 0.86 + 0.28 * noise3(obj * 95.0);
-        let cell = hash13(floor(obj * 260.0));
-        m.albedo *= 1.0 - step(cell, 0.07) * 0.38;
-        // Brilhos de grão (glints) dourados, dependentes da vista.
-        let glint = step(0.965, cell) * pow(ndv, 2.0);
-        m.albedo += vec3<f32>(0.42, 0.30, 0.11) * glint;
-        m.roughness = 0.94;
+        let fine = noise3(obj * 170.0);
+        let dark = vec3<f32>(0.006, 0.006, 0.007);
+        let mid = vec3<f32>(0.020, 0.020, 0.022);
+        let light = vec3<f32>(0.055, 0.055, 0.060);
+        m.albedo = mix(dark, mid, smoothstep(0.15, 0.75, grain));
+        m.albedo = mix(m.albedo, light, smoothstep(0.45, 0.95, fine) * 0.7);
+        m.albedo *= 0.85 + 0.30 * noise3(obj * 110.0);
+        let cell = hash13(floor(obj * 300.0));
+        let glint = step(0.962, cell) * pow(ndv, 2.0);
+        m.albedo += vec3<f32>(0.07, 0.07, 0.075) * glint;
+        m.roughness = 0.92;
         m.metallic = 0.0;
-        // Areia fosca: quase nada de reflexo de ambiente (o reflexo
-        // de borda esbranquiçava a silhueta e apagava a cor).
-        refl_scale = 0.12;
-        spec_scale = 0.35;
+        refl_scale = 0.10;
+        spec_scale = 0.30;
         if (funnel_mask > 0.001) {
             // Sombra de contato no fundo da depressão + anéis sutis
             // de escoamento andando para o centro.
             let rho = clamp(in.aux.z, 0.0, 1.0);
             let pit = exp(-pow(rho / 0.38, 2.0));
-            let rings = 1.0 + 0.035 * sin(rho * 46.0 + time * 7.0) * (1.0 - rho);
-            m.albedo *= (1.0 - funnel_mask * (0.28 * pit + 0.28 * pow(1.0 - rho, 1.5)))
+            let rings = 1.0 + 0.05 * sin(rho * 46.0 + time * 7.0) * (1.0 - rho);
+            m.albedo *= (1.0 - funnel_mask * (0.30 * pit + 0.30 * pow(1.0 - rho, 1.5)))
                         * mix(1.0, rings, funnel_mask);
         }
         if (in.aux.w > 0.5) {
-            // Filete: fio fino de areia caindo, dourado fosco (não
-            // metálico: sem especular nem reflexo de borda, que o
-            // faziam ler como mais uma coluna de latão).
+            // Filete: fio fino de areia preta caindo, fosco.
             let streak = 0.90 + 0.16 * sin(in.aux.z * 46.0 - time * 26.0
                          + noise3(obj * 60.0) * 6.0);
-            m.albedo = vec3<f32>(0.320, 0.185, 0.055)
-                     * (0.88 + 0.24 * fine) * streak
-                     * mix(1.06, 0.90, clamp(in.aux.z, 0.0, 1.0));
+            m.albedo = vec3<f32>(0.030, 0.030, 0.033)
+                     * (0.85 + 0.35 * fine) * streak
+                     * mix(1.10, 0.92, clamp(in.aux.z, 0.0, 1.0));
             m.roughness = 1.0;
             spec_scale = 0.0;
             refl_scale = 0.0;
@@ -251,7 +252,7 @@ fn shade(in: VsOut) -> vec4<f32> {
         }
     } else {
         // ---- interior escuro do reservatório ----
-        m.albedo = vec3<f32>(0.045, 0.032, 0.022) * (0.7 + 0.6 * fbm(obj * 8.0));
+        m.albedo = vec3<f32>(0.016, 0.014, 0.013) * (0.7 + 0.6 * fbm(obj * 8.0));
         m.roughness = 0.9;
         m.metallic = 0.0;
     }
@@ -393,7 +394,7 @@ fn vs_main(@builtin(vertex_index) vi: u32,
     // dos grãos é desenhada: os 8192 juntos formariam uma bainha
     // sólida em volta do filete em vez de grãos soltos caindo.
     let keep = step(fract(p.w * 9.17 + 0.31), 0.035);
-    let size_px = (1.7 + fract(p.w * 7.31) * 1.4) * keep;
+    let size_px = (1.25 + fract(p.w * 7.31) * 1.0) * keep;
     let flowing = g.params.y;
     clip.x += corner.x * (size_px * 2.0 / g.viewport.y) * clip.w * flowing;
     clip.y += corner.y * (size_px * 2.0 / g.viewport.z) * clip.w * flowing;
@@ -407,7 +408,7 @@ fn vs_main(@builtin(vertex_index) vi: u32,
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let d = length(in.local);
     let alpha = smoothstep(1.0, 0.35, d) * 0.95 * g.params.y;
-    let col = vec3<f32>(0.55, 0.34, 0.11) * in.shade;
+    let col = vec3<f32>(0.045, 0.045, 0.050) * in.shade;
     let exposed = vec3<f32>(1.0) - exp(-col * 1.35);
     var premul = exposed * alpha;
     if (g.params.w > 0.5) {
@@ -464,7 +465,7 @@ fn vs_main(@builtin(vertex_index) vi: u32,
     var out: VsOut;
     var clip = g.mvp * vec4<f32>(pos, 1.0);
     let keep = step(fract(seed * 9.17 + 0.31), 0.035);
-    let size_px = (1.7 + fract(seed * 7.31) * 1.4) * keep;
+    let size_px = (1.25 + fract(seed * 7.31) * 1.0) * keep;
     let flowing = g.params.y;
     clip.x += corner.x * (size_px * 2.0 / g.viewport.y) * clip.w * flowing;
     clip.y += corner.y * (size_px * 2.0 / g.viewport.z) * clip.w * flowing;
@@ -478,7 +479,7 @@ fn vs_main(@builtin(vertex_index) vi: u32,
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let d = length(in.local);
     let alpha = smoothstep(1.0, 0.35, d) * 0.95 * g.params.y;
-    let col = vec3<f32>(0.55, 0.34, 0.11) * in.shade;
+    let col = vec3<f32>(0.045, 0.045, 0.050) * in.shade;
     let exposed = vec3<f32>(1.0) - exp(-col * 1.35);
     var premul = exposed * alpha;
     if (g.params.w > 0.5) {

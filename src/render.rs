@@ -76,12 +76,25 @@ fn perspective(fov_y_rad: f32, aspect: f32, near: f32, far: f32) -> Mat4 {
 fn model_matrix(theta: f32, lift: f32) -> Mat4 {
     let (s, c) = theta.sin_cos();
     let k = 1.0 + 0.02 * lift.clamp(0.0, 1.0);
-    [
+    let rot_z: Mat4 = [
         [c * k, s * k, 0.0, 0.0],
         [-s * k, c * k, 0.0, 0.0],
         [0.0, 0.0, k, 0.0],
         [0.0, 0.0, 0.0, 1.0],
-    ]
+    ];
+    // Leve elevação de câmera, como na foto de referência: vê-se um
+    // pouco do topo da placa inferior e a face frontal das placas
+    // (onde fica a janelinha do reservatório) lê como placa, não
+    // como trapézio solto.
+    let elev = -0.14f32;
+    let (se, ce) = elev.sin_cos();
+    let rot_x: Mat4 = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, ce, se, 0.0],
+        [0.0, -se, ce, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    mat_mul(&rot_x, &rot_z)
 }
 
 struct Camera {
@@ -96,7 +109,7 @@ fn camera(theta: f32, lift: f32, width: u32, height: u32) -> Camera {
     let aspect = width.max(1) as f32 / height.max(1) as f32;
     let (hw, hh) = geometry::rotated_half_extents(theta);
     let k = 1.0 + 0.02 * lift.clamp(0.0, 1.0);
-    let (hw, hh) = (hw * k * 1.02, hh * k * 1.02);
+    let (hw, hh) = (hw * k * 1.05, hh * k * 1.06);
     let fov = 30.0f32.to_radians();
     let tan = (fov / 2.0).tan();
     let dist = (hh / tan).max(hw / (tan * aspect)) + 0.35;
@@ -114,7 +127,7 @@ fn camera(theta: f32, lift: f32, width: u32, height: u32) -> Camera {
         mvp,
         model,
         dist,
-        half_ndc: ((hw / 1.02) * f / aspect / dist, (hh / 1.02) * f / dist),
+        half_ndc: ((hw / 1.05) * f / aspect / dist, (hh / 1.06) * f / dist),
     }
 }
 

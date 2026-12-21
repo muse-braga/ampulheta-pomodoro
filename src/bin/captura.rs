@@ -1,6 +1,6 @@
 //! Captura offscreen da ampulheta para avaliação visual, sem janela.
 //!
-//! Uso: captura [saida.png] [foco|pausa|deitada|hover|configuracoes]
+//! Uso: captura [saida.png] [foco|pausa|deitada|hover|configuracoes|grande|cor]
 
 use ampulheta_pomodoro::render::render_offscreen;
 use ampulheta_pomodoro::scene::{Panel, PanelRow, Rect, SceneState};
@@ -105,6 +105,17 @@ fn main() {
                 880,
             )
         }
+        "grande" | "cor" => (
+            SceneState {
+                sand_amount: 1.0,
+                sand_top: 0.72,
+                flowing: true,
+                time_s: 3.0,
+                ..Default::default()
+            },
+            880,
+            1760,
+        ),
         _ => (
             SceneState {
                 sand_amount: 1.0,
@@ -125,12 +136,25 @@ fn main() {
             for y in 0..height {
                 for x in 0..width {
                     let i = ((y * width + x) * 4) as usize;
-                    let checker = if (x / 16 + y / 16) % 2 == 0 { 235 } else { 205 };
+                    // Xadrez claro; no modo "cor", xadrez saturado
+                    // magenta/ciano para provar a transparência.
+                    let even = (x / 16 + y / 16) % 2 == 0;
+                    let checker: [f32; 3] = if mode == "cor" {
+                        if even {
+                            [230.0, 30.0, 200.0]
+                        } else {
+                            [20.0, 200.0, 220.0]
+                        }
+                    } else if even {
+                        [235.0; 3]
+                    } else {
+                        [205.0; 3]
+                    };
                     let a = rgba[i + 3] as f32 / 255.0;
                     for c in 0..3 {
                         // rgba é pré-multiplicado.
                         composed[i + c] =
-                            (rgba[i + c] as f32 + checker as f32 * (1.0 - a)).min(255.0) as u8;
+                            (rgba[i + c] as f32 + checker[c] * (1.0 - a)).min(255.0) as u8;
                     }
                     composed[i + 3] = 255;
                 }

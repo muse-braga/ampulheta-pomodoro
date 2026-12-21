@@ -21,7 +21,7 @@ ampulheta real apoiada na mesa: tudo se comporta como o objeto físico.
   duração da fase e o fluxo é sempre o mesmo. Padrão: foco 25 min (ampulheta
   cheia), pausa curta 5 min (1/5), pausa longa 15 min (3/5) após 2 blocos.
   O excedente fica guardado em um reservatório visível na base de madeira.
-  A areia é dourada natural e não muda de cor por fase.
+  A areia é preta fina e não muda de cor por fase.
 - **Mover e redimensionar**: arrastar com o botão esquerdo levanta a
   ampulheta (sombra afasta, leve inclinação, areia reage) e pousa com balanço
   curto; o tempo continua correndo. Bordas e cantos invisíveis
@@ -58,8 +58,11 @@ Sons sintetizados proceduralmente em código, sem assets de terceiros:
 
 ## Visual e desempenho
 
-Madeira escura, latão, vidro claro e areia dourada; a base de madeira
-esconde o reservatório e o sino. Iluminação fixa suave, tipo janela, com
+Placas quadradas de madeira média/escura com veio, quatro hastes de
+metal preto fosco nos cantos com porcas e pés, bulbos de vidro claro
+em gota e areia preta fina (referência: foto enviada pelo Matheus em
+2026-12-21). O reservatório aparece como janelinha discreta na face
+frontal da placa, com o nível da areia excedente visível. Iluminação fixa suave, tipo janela, com
 sombra de contato discreta. Geometria procedural, materiais PBR
 simplificados, vidro com fresnel e reflexo, areia híbrida (superfícies
 deformáveis com funil e monte com cratera + 8192 partículas em GPU).

@@ -1,6 +1,6 @@
 # Ampulheta Pomodoro
 
-Uma ampulheta clássica 3D, ultra realista, sozinha na sua tela do Windows —
+Uma ampulheta de mesa moderna 3D, ultra realista, sozinha na sua tela do Windows —
 sem janela, sem painel, sem botões. Só o objeto, sobre fundo transparente,
 como se estivesse apoiado na mesa.
 
@@ -20,7 +20,7 @@ como se estivesse apoiado na mesa.
 
 Padrão: 25 min de foco, 5 de pausa curta e 15 de pausa longa após 2 blocos.
 A quantidade de areia é proporcional à fase (o excedente fica visível no
-reservatório da base de madeira) e o fluxo é sempre o mesmo. Tempos, volume
+reservatório na janelinha da placa de madeira) e o fluxo é sempre o mesmo. Tempos, volume
 e comportamento são configuráveis pelo menu.
 
 Ela fica sempre no topo, some quando outro app está em tela cheia, lembra

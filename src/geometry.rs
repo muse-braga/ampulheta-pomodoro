@@ -1,8 +1,12 @@
 //! Geometria procedural da ampulheta.
 //!
 //! Espaço do objeto: eixo Y vertical (0 = em pé), altura total ~2.0
-//! (y de -1.0 a 1.0), tampas de madeira com raio ~0.53, bulbos de vidro
-//! com raio máximo ~0.345 e gargalo estreito no centro.
+//! (y de -1.0 a 1.0). Desenho de referência (foto do Matheus): placas
+//! quadradas de madeira no topo e na base, quatro hastes finas de
+//! metal preto fosco nos cantos com porcas acima e pés abaixo, bulbos
+//! de vidro em gota com gargalo fino e areia preta. O reservatório da
+//! areia excedente vira uma janelinha discreta na face frontal de cada
+//! placa, com o nível visível.
 //!
 //! A areia é gerada a cada quadro em relação à gravidade da tela:
 //! `SceneState::sand_top` é a fração no bulbo *visualmente* superior,
@@ -18,7 +22,7 @@ use crate::scene::SceneState;
 use std::f32::consts::TAU;
 
 pub const MAT_WOOD: f32 = 0.0;
-pub const MAT_BRASS: f32 = 1.0;
+pub const MAT_BLACK_METAL: f32 = 1.0;
 pub const MAT_GLASS: f32 = 2.0;
 pub const MAT_SAND: f32 = 3.0;
 pub const MAT_INTERIOR: f32 = 4.0;
@@ -218,29 +222,36 @@ fn translate(mesh: &mut Mesh, offset: V3) {
 // Dimensões compartilhadas.
 // ---------------------------------------------------------------------
 
-pub const CAP_RADIUS: f32 = 0.53;
+pub const PLATE_HALF: f32 = 0.46;
 pub const HALF_HEIGHT: f32 = 1.0;
-pub const BULB_CENTER_Y: f32 = 0.44;
+pub const BULB_CENTER_Y: f32 = 0.43;
+/// Centro das placas de madeira (espessura 0.09: 0.86..0.95).
+pub const PLATE_CENTER_Y: f32 = 0.905;
+/// Posição das hastes nos cantos das placas.
+pub const ROD_OFFSET: f32 = 0.365;
 /// Semieixos do elipsoide que aproxima o interior de cada bulbo.
-const BULB_AXES: V3 = [0.322, 0.40, 0.322];
+const BULB_AXES: V3 = [0.305, 0.405, 0.305];
 
-/// Raio externo do vidro em função de y (simétrico).
+/// Raio externo do vidro em função de y (simétrico): bulbos em gota,
+/// largos no terço externo e afunilando até o gargalo fino.
 pub fn glass_radius(y: f32) -> f32 {
-    let keys: [(f32, f32); 10] = [
-        (0.0, 0.042),
-        (0.055, 0.050),
-        (0.13, 0.105),
-        (0.23, 0.215),
-        (0.33, 0.300),
-        (0.44, 0.345),
-        (0.56, 0.336),
-        (0.68, 0.290),
-        (0.78, 0.212),
-        (0.845, 0.150),
+    let keys: [(f32, f32); 12] = [
+        (0.0, 0.038),
+        (0.05, 0.046),
+        (0.11, 0.088),
+        (0.19, 0.162),
+        (0.27, 0.246),
+        (0.36, 0.306),
+        (0.46, 0.333),
+        (0.56, 0.329),
+        (0.66, 0.296),
+        (0.75, 0.236),
+        (0.815, 0.168),
+        (0.86, 0.150),
     ];
     let t = y.abs();
-    if t >= keys[9].0 {
-        return keys[9].1;
+    if t >= keys[11].0 {
+        return keys[11].1;
     }
     for w in keys.windows(2) {
         if t >= w[0].0 && t <= w[1].0 {
@@ -252,38 +263,8 @@ pub fn glass_radius(y: f32) -> f32 {
 }
 
 // ---------------------------------------------------------------------
-// Peças estáticas: tampas, colunas, bezels, vidro.
+// Peças estáticas: placas, hastes, porcas, pés, vidro.
 // ---------------------------------------------------------------------
-
-/// Perfil da tampa inferior (madeira), de baixo para cima, com sulco
-/// para a faixa-vidro do reservatório, chanfros e assento do bulbo.
-fn cap_profile() -> Vec<(f32, f32)> {
-    let keys: [(f32, f32); 22] = [
-        (0.0, -1.0),
-        (0.34, -1.0),
-        (0.44, -0.998),
-        (0.505, -0.978),
-        (0.53, -0.955),
-        (0.532, -0.940),
-        (0.500, -0.932),
-        (0.487, -0.925),
-        (0.487, -0.868),
-        (0.500, -0.860),
-        (0.530, -0.850),
-        (0.528, -0.838),
-        (0.500, -0.826),
-        (0.478, -0.818),
-        (0.478, -0.808),
-        (0.440, -0.796),
-        (0.380, -0.784),
-        (0.310, -0.776),
-        (0.245, -0.772),
-        (0.205, -0.778),
-        (0.160, -0.792),
-        (0.0, -0.800),
-    ];
-    smooth_profile(&keys, 4)
-}
 
 fn mirror_y(mesh: &Mesh) -> Mesh {
     let mut out = mesh.clone();
@@ -297,101 +278,303 @@ fn mirror_y(mesh: &Mesh) -> Mesh {
     out
 }
 
-/// Coluna de latão torneada, simétrica, centrada na origem.
-fn column_mesh() -> Mesh {
-    let half: [(f32, f32); 13] = [
-        (0.0, -0.845),
-        (0.052, -0.845),
-        (0.058, -0.828),
-        (0.058, -0.812),
-        (0.036, -0.796),
-        (0.027, -0.770),
-        (0.026, -0.560),
-        (0.040, -0.520),
-        (0.044, -0.485),
-        (0.040, -0.450),
-        (0.026, -0.415),
-        (0.025, -0.060),
-        (0.038, -0.030),
+/// Contorno de retângulo arredondado no plano XZ (sentido anti-horário
+/// visto de cima), com normais laterais por ponto.
+fn rounded_rect_points(half: f32, radius: f32, corner_steps: usize) -> Vec<(f32, f32, f32, f32)> {
+    let mut pts = Vec::new();
+    let c = half - radius;
+    for (cx, cz, a0) in [
+        (c, c, 0.0f32),
+        (-c, c, std::f32::consts::FRAC_PI_2),
+        (-c, -c, std::f32::consts::PI),
+        (c, -c, 3.0 * std::f32::consts::FRAC_PI_2),
+    ] {
+        for i in 0..=corner_steps {
+            let a = a0 + (i as f32 / corner_steps as f32) * std::f32::consts::FRAC_PI_2;
+            let (sn, cs) = a.sin_cos();
+            // x = cx + r*cos, z = cz + r*sin percorre o contorno.
+            pts.push((cx + radius * cs, cz + radius * sn, cs, sn));
+        }
+    }
+    pts
+}
+
+/// Placa quadrada de madeira com cantos arredondados e chanfro nas
+/// bordas superior e inferior, centrada em `center_y`.
+fn plate_mesh(center_y: f32) -> Mesh {
+    let half_t = 0.045;
+    // Camadas (y relativo, recuo do contorno): chanfro de 0.014.
+    let layers = [
+        (-half_t, 0.014f32),
+        (-half_t + 0.012, 0.0),
+        (half_t - 0.012, 0.0),
+        (half_t, 0.014),
     ];
-    let mut keys: Vec<(f32, f32)> = half.to_vec();
-    keys.push((0.042, 0.0));
-    for p in half.iter().rev() {
-        keys.push((p.0, -p.1));
-    }
-    lathe(&smooth_profile(&keys, 3), 48, MAT_BRASS, 1.0)
-}
-
-/// Anel de latão (bezel) em torno de uma faixa circular.
-fn bezel_ring(radius: f32, y: f32, half_h: f32) -> Mesh {
-    let profile = smooth_profile(
-        &[
-            (radius - 0.018, y - half_h),
-            (radius + 0.006, y - half_h * 0.55),
-            (radius + 0.010, y),
-            (radius + 0.006, y + half_h * 0.55),
-            (radius - 0.018, y + half_h),
-        ],
-        3,
-    );
-    lathe(&profile, 96, MAT_BRASS, 1.0)
-}
-
-/// Malha estática opaca: tampas, colunas, bezels e fundo do reservatório.
-pub fn static_opaque_mesh() -> Mesh {
     let mut mesh = Mesh::new();
-    let cap = lathe(&cap_profile(), 128, MAT_WOOD, 3.0);
-    mesh.append(&cap);
-    mesh.append(&mirror_y(&cap));
-
-    for sign in [-1.0f32, 1.0] {
-        let (lo, hi) = if sign < 0.0 {
-            (-0.925, -0.868)
-        } else {
-            (0.868, 0.925)
-        };
-        mesh.append(&lathe(&[(0.486, lo), (0.486, hi)], 96, MAT_INTERIOR, 1.0));
-        mesh.append(&bezel_ring(0.512, sign * 0.932, 0.011));
-        mesh.append(&bezel_ring(0.512, sign * 0.860, 0.011));
-        mesh.append(&bezel_ring(0.235, sign * 0.776, 0.014));
+    let mut ring_start = Vec::new();
+    let mut perimeter = 0.0f32;
+    for (dy, inset) in layers {
+        let pts = rounded_rect_points(PLATE_HALF - inset, 0.045, 6);
+        ring_start.push(mesh.vertices.len() as u32);
+        let n = pts.len();
+        for (i, (x, z, nx, nz)) in pts.iter().enumerate() {
+            if dy == layers[1].0 && i > 0 {
+                let (px, pz, _, _) = pts[i - 1];
+                perimeter += ((x - px).powi(2) + (z - pz).powi(2)).sqrt();
+            }
+            mesh.push(Vertex {
+                pos: [*x, center_y + dy, *z],
+                normal: normalize([*nx, 0.0, *nz]),
+                aux: [MAT_WOOD, perimeter, center_y + dy, 0.0],
+            });
+        }
+        let _ = n;
     }
-
-    // Três colunas: uma atrás, duas nas laterais frontais.
-    let column = column_mesh();
-    for deg in [180.0f32, 62.0, -62.0] {
-        let a = deg.to_radians();
-        let mut c = column.clone();
-        translate(&mut c, [0.445 * a.sin(), 0.0, 0.445 * a.cos()]);
-        mesh.append(&c);
+    let ring = (rounded_rect_points(PLATE_HALF, 0.045, 6).len()) as u32;
+    for l in 0..layers.len() - 1 {
+        for j in 0..ring {
+            let a = ring_start[l] + j;
+            let b = ring_start[l] + (j + 1) % ring;
+            mesh.quad(a, a + ring, b + ring, b);
+        }
     }
-
-    mesh.append(&bezel_ring(0.052, 0.0, 0.020));
+    // Tampas superior e inferior (leque a partir do centro).
+    for (layer, sign) in [(0usize, -1.0f32), (layers.len() - 1, 1.0f32)] {
+        let inset = layers[layer].1;
+        let pts = rounded_rect_points(PLATE_HALF - inset, 0.045, 6);
+        let center = mesh.push(Vertex {
+            pos: [0.0, center_y + layers[layer].0, 0.0],
+            normal: [0.0, sign, 0.0],
+            aux: [MAT_WOOD, 0.0, 0.0, 0.0],
+        });
+        let start = mesh.vertices.len() as u32;
+        for (x, z, _, _) in &pts {
+            mesh.push(Vertex {
+                pos: [*x, center_y + layers[layer].0, *z],
+                normal: [0.0, sign, 0.0],
+                aux: [MAT_WOOD, *x, *z, 0.0],
+            });
+        }
+        let n = pts.len() as u32;
+        for j in 0..n {
+            let a = start + j;
+            let b = start + (j + 1) % n;
+            if sign > 0.0 {
+                mesh.tri(center, b, a);
+            } else {
+                mesh.tri(center, a, b);
+            }
+        }
+    }
     mesh
 }
 
-/// Malha de vidro: bulbos com gargalo + faixas do reservatório.
+/// Caixa alinhada aos eixos (moldura/fundo da janelinha do reservatório).
+fn box_mesh(min: V3, max: V3, material: f32) -> Mesh {
+    let mut mesh = Mesh::new();
+    let faces: [([f32; 3], [[f32; 3]; 4]); 6] = [
+        (
+            [0.0, 0.0, 1.0],
+            [
+                [min[0], min[1], max[2]],
+                [max[0], min[1], max[2]],
+                [max[0], max[1], max[2]],
+                [min[0], max[1], max[2]],
+            ],
+        ),
+        (
+            [0.0, 0.0, -1.0],
+            [
+                [max[0], min[1], min[2]],
+                [min[0], min[1], min[2]],
+                [min[0], max[1], min[2]],
+                [max[0], max[1], min[2]],
+            ],
+        ),
+        (
+            [1.0, 0.0, 0.0],
+            [
+                [max[0], min[1], max[2]],
+                [max[0], min[1], min[2]],
+                [max[0], max[1], min[2]],
+                [max[0], max[1], max[2]],
+            ],
+        ),
+        (
+            [-1.0, 0.0, 0.0],
+            [
+                [min[0], min[1], min[2]],
+                [min[0], min[1], max[2]],
+                [min[0], max[1], max[2]],
+                [min[0], max[1], min[2]],
+            ],
+        ),
+        (
+            [0.0, 1.0, 0.0],
+            [
+                [min[0], max[1], max[2]],
+                [max[0], max[1], max[2]],
+                [max[0], max[1], min[2]],
+                [min[0], max[1], min[2]],
+            ],
+        ),
+        (
+            [0.0, -1.0, 0.0],
+            [
+                [min[0], min[1], min[2]],
+                [max[0], min[1], min[2]],
+                [max[0], min[1], max[2]],
+                [min[0], min[1], max[2]],
+            ],
+        ),
+    ];
+    for (normal, corners) in faces {
+        let base = mesh.vertices.len() as u32;
+        for pos in corners {
+            mesh.push(Vertex {
+                pos,
+                normal,
+                aux: [material, pos[0], pos[1], 0.0],
+            });
+        }
+        mesh.quad(base, base + 1, base + 2, base + 3);
+    }
+    mesh
+}
+
+/// Janelinha do reservatório na face frontal de uma placa: fundo
+/// escuro recuado e moldura fina de metal preto. A areia dinâmica é
+/// desenhada logo à frente do fundo (ver `reservoir_sand`).
+fn reservoir_window(sign: f32) -> Mesh {
+    let cy = sign * PLATE_CENTER_Y;
+    let (x0, x1) = (-0.22, 0.22);
+    let (y0, y1) = (cy - 0.019, cy + 0.019);
+    let mut mesh = Mesh::new();
+    // Fundo escuro.
+    mesh.append(&box_mesh(
+        [x0, y0, PLATE_HALF - 0.004],
+        [x1, y1, PLATE_HALF + 0.0015],
+        MAT_INTERIOR,
+    ));
+    // Moldura: quatro barras finas.
+    let t = 0.005;
+    let z0 = PLATE_HALF + 0.0015;
+    let z1 = PLATE_HALF + 0.006;
+    mesh.append(&box_mesh(
+        [x0 - t, y1, z0],
+        [x1 + t, y1 + t, z1],
+        MAT_BLACK_METAL,
+    ));
+    mesh.append(&box_mesh(
+        [x0 - t, y0 - t, z0],
+        [x1 + t, y0, z1],
+        MAT_BLACK_METAL,
+    ));
+    mesh.append(&box_mesh([x0 - t, y0, z0], [x0, y1, z1], MAT_BLACK_METAL));
+    mesh.append(&box_mesh([x1, y0, z0], [x1 + t, y1, z1], MAT_BLACK_METAL));
+    mesh
+}
+
+/// Haste fina de metal preto com porca em cima e pé embaixo,
+/// posicionada num canto (x, z).
+fn rod_mesh(x: f32, z: f32) -> Mesh {
+    let mut mesh = Mesh::new();
+    let shaft = lathe(&[(0.019, -0.985), (0.019, 0.985)], 24, MAT_BLACK_METAL, 1.0);
+    let mut shaft = shaft;
+    translate(&mut shaft, [x, 0.0, z]);
+    mesh.append(&shaft);
+    // Porca/cabeça acima da placa superior.
+    let nut_profile = smooth_profile(
+        &[
+            (0.0, 0.948),
+            (0.033, 0.948),
+            (0.036, 0.966),
+            (0.030, 0.988),
+            (0.016, 0.998),
+            (0.0, 1.0),
+        ],
+        3,
+    );
+    let mut nut = lathe(&nut_profile, 24, MAT_BLACK_METAL, 1.0);
+    translate(&mut nut, [x, 0.0, z]);
+    mesh.append(&nut);
+    // Pé abaixo da placa inferior (espelho da porca).
+    let mut foot = mirror_y(&lathe(&nut_profile, 24, MAT_BLACK_METAL, 1.0));
+    translate(&mut foot, [x, 0.0, z]);
+    mesh.append(&foot);
+    // Arruelas onde a haste atravessa as placas.
+    for sign in [-1.0f32, 1.0] {
+        let cy = sign * PLATE_CENTER_Y;
+        let washer = lathe(
+            &[
+                (0.019, cy - sign * 0.052),
+                (0.034, cy - sign * 0.046),
+                (0.034, cy - sign * 0.038),
+                (0.019, cy - sign * 0.034),
+            ],
+            24,
+            MAT_BLACK_METAL,
+            1.0,
+        );
+        let mut washer = washer;
+        translate(&mut washer, [x, 0.0, z]);
+        mesh.append(&washer);
+    }
+    mesh
+}
+
+/// Disco preto de vedação onde o bulbo encosta na placa.
+fn gasket_mesh(sign: f32) -> Mesh {
+    let (lo, hi) = if sign < 0.0 {
+        (-0.862, -0.838)
+    } else {
+        (0.838, 0.862)
+    };
+    lathe(
+        &smooth_profile(
+            &[
+                (0.0, lo),
+                (0.150, lo),
+                (0.168, (lo + hi) / 2.0),
+                (0.150, hi),
+                (0.0, hi),
+            ],
+            3,
+        ),
+        64,
+        MAT_BLACK_METAL,
+        1.0,
+    )
+}
+
+/// Malha estática opaca: placas, hastes, porcas, pés, vedações e
+/// janelinhas do reservatório.
+pub fn static_opaque_mesh() -> Mesh {
+    let mut mesh = Mesh::new();
+    mesh.append(&plate_mesh(-PLATE_CENTER_Y));
+    mesh.append(&plate_mesh(PLATE_CENTER_Y));
+    for sx in [-1.0f32, 1.0] {
+        for sz in [-1.0f32, 1.0] {
+            mesh.append(&rod_mesh(sx * ROD_OFFSET, sz * ROD_OFFSET));
+        }
+    }
+    mesh.append(&gasket_mesh(-1.0));
+    mesh.append(&gasket_mesh(1.0));
+    mesh.append(&reservoir_window(-1.0));
+    mesh.append(&reservoir_window(1.0));
+    mesh
+}
+
+/// Malha de vidro: bulbos em gota com gargalo fino.
 pub fn glass_mesh() -> Mesh {
     let mut mesh = Mesh::new();
-    let steps = 110;
+    let steps = 130;
     let mut profile = Vec::with_capacity(steps + 1);
     for i in 0..=steps {
-        let y = -0.845 + (i as f32 / steps as f32) * 1.69;
+        let y = -0.86 + (i as f32 / steps as f32) * 1.72;
         profile.push((glass_radius(y), y));
     }
     mesh.append(&lathe(&profile, 128, MAT_GLASS, 1.0));
-    for sign in [-1.0f32, 1.0] {
-        let (lo, hi) = if sign < 0.0 {
-            (-0.928, -0.865)
-        } else {
-            (0.865, 0.928)
-        };
-        mesh.append(&lathe(
-            &[(0.496, lo), (0.500, (lo + hi) / 2.0), (0.496, hi)],
-            96,
-            MAT_GLASS,
-            1.0,
-        ));
-    }
     mesh
 }
 
@@ -558,57 +741,55 @@ fn sand_body(
     level
 }
 
-/// Areia do reservatório numa tampa: cilindro atrás da faixa de vidro,
-/// cortado pelo plano de nível da gravidade. Colunas inteiramente
-/// acima do nível (ex.: deitada) encolhem para trás do fundo escuro.
+/// Areia do reservatório na janelinha frontal de uma placa, cortada
+/// pelo plano de nível da gravidade. Colunas inteiramente acima do
+/// nível recuam para trás da face da placa e somem.
 fn reservoir_sand(mesh: &mut Mesh, cap_sign: f32, up: V3, height_fraction: f32) {
     if height_fraction < 0.01 {
         return;
     }
-    let (y_lo, y_hi) = if cap_sign < 0.0 {
-        (-0.924, -0.869)
-    } else {
-        (0.869, 0.924)
-    };
-    let center_y = (y_lo + y_hi) / 2.0;
-    let band_h = y_hi - y_lo;
-    let radius = 0.491;
-    // Plano de nível dot(p, up) = level.
-    let extent = up[1].abs() * band_h / 2.0 + up[0].abs() * radius;
-    let level = center_y * up[1] + (2.0 * clamp01(height_fraction) - 1.0) * extent * 0.92;
+    let cy = cap_sign * PLATE_CENTER_Y;
+    let (x0, x1) = (-0.216, 0.216);
+    let (y0, y1) = (cy - 0.016, cy + 0.016);
+    // Plano de nível dot(p, up) = level sobre o retângulo da janela.
+    let corners = [(x0, y0), (x0, y1), (x1, y0), (x1, y1)];
+    let dots: Vec<f32> = corners.iter().map(|(x, y)| x * up[0] + y * up[1]).collect();
+    let d_min = dots.iter().copied().fold(f32::INFINITY, f32::min);
+    let d_max = dots.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    let level = lerp(d_min, d_max, clamp01(height_fraction));
 
-    let segments = 96usize;
-    let rows = 6usize;
+    let cols = 28usize;
+    let rows = 5usize;
     let mut starts = Vec::with_capacity(rows + 1);
     for i in 0..=rows {
         let t = i as f32 / rows as f32;
         starts.push(mesh.vertices.len() as u32);
-        for j in 0..=segments {
-            let a = (j as f32 / segments as f32) * TAU;
-            let (sn, cs) = a.sin_cos();
-            let x = radius * sn;
-            // y da borda superior da areia nesta coluna.
+        for j in 0..=cols {
+            let x = lerp(x0, x1, j as f32 / cols as f32);
+            // Borda superior da areia nesta coluna.
             let y_edge = if up[1].abs() > 0.08 {
-                ((level - x * up[0]) / up[1]).clamp(y_lo, y_hi)
+                ((level - x * up[0]) / up[1]).clamp(y0, y1)
+            } else if x * up[0] <= level {
+                y1
             } else {
-                y_hi
+                y0
             };
-            let y_bottom = if up[1] >= 0.0 { y_lo } else { y_hi };
+            let y_bottom = if up[1] >= 0.0 { y0 } else { y1 };
             let y = lerp(y_bottom, y_edge, t);
-            // Coluna toda acima do nível: esconde atrás do fundo.
-            let d_min = x * up[0] + (y_lo * up[1]).min(y_hi * up[1]);
-            let hide = smoothstep(level, level + 0.06, d_min);
-            let r = lerp(radius, 0.483, hide);
+            // Coluna toda acima do nível: esconde atrás da placa.
+            let col_min = x * up[0] + (y0 * up[1]).min(y1 * up[1]);
+            let hide = smoothstep(level, level + 0.02, col_min);
+            let z = lerp(PLATE_HALF + 0.0035, PLATE_HALF - 0.01, hide);
             mesh.push(Vertex {
-                pos: [r * sn, y, r * cs],
-                normal: normalize([sn, 0.0, cs]),
-                aux: [MAT_SAND, j as f32 / segments as f32, t, 0.0],
+                pos: [x, y, z],
+                normal: [0.0, 0.0, 1.0],
+                aux: [MAT_SAND, j as f32 / cols as f32, t, 0.0],
             });
         }
     }
-    let ring = (segments + 1) as u32;
+    let ring = (cols + 1) as u32;
     for i in 0..rows {
-        for j in 0..segments as u32 {
+        for j in 0..cols as u32 {
             let a = starts[i] + j;
             if up[1] >= 0.0 {
                 mesh.quad(a, a + 1, a + ring + 1, a + ring);
@@ -737,8 +918,8 @@ pub fn rotated_half_extents(theta: f32) -> (f32, f32) {
     let (s, c) = theta.sin_cos();
     let (s, c) = (s.abs(), c.abs());
     (
-        CAP_RADIUS * c + HALF_HEIGHT * s,
-        CAP_RADIUS * s + HALF_HEIGHT * c,
+        PLATE_HALF * c + HALF_HEIGHT * s,
+        PLATE_HALF * s + HALF_HEIGHT * c,
     )
 }
 
@@ -775,8 +956,8 @@ mod tests {
     #[test]
     fn glass_neck_is_narrow_and_bulbs_wide() {
         assert!(glass_radius(0.0) < 0.06);
-        assert!(glass_radius(BULB_CENTER_Y) > 0.33);
-        assert!(glass_radius(-BULB_CENTER_Y) > 0.33);
+        assert!(glass_radius(BULB_CENTER_Y) > 0.32);
+        assert!(glass_radius(-BULB_CENTER_Y) > 0.32);
     }
 
     #[test]
@@ -794,7 +975,7 @@ mod tests {
                         v.pos
                     );
                 } else {
-                    assert!(r < 0.5, "reservatório fora da tampa: {:?}", v.pos);
+                    assert!(r < 0.56, "reservatório fora da placa: {:?}", v.pos);
                 }
             }
         }
