@@ -2,8 +2,11 @@
 //! areia híbrida (superfícies deformáveis + 8192 partículas em compute
 //! shader), sombra de contato e overlay 2D (hover e painel).
 //!
-//! Saída em alfa pré-multiplicado; a superfície prefere
-//! `CompositeAlphaMode::PreMultiplied` (depois PostMultiplied/Inherit).
+//! Saída em alfa pré-multiplicado. No Windows a swapchain DX12 comum
+//! (DxgiFromHwnd) ignora o alfa e a janela mostra a superfície de
+//! redirecionamento branca atrás do objeto; por isso a instância usa
+//! DirectComposition (`DxgiFromVisual`), que expõe alfa de verdade, e
+//! a janela nasce com `WS_EX_NOREDIRECTIONBITMAP` (ver main.rs).
 
 use crate::geometry::{self, Mesh, Vertex};
 use crate::scene::{Panel, Rect, SceneState};
@@ -159,6 +162,34 @@ struct Gpu {
     last_time: Option<f32>,
     was_flowing: bool,
     particle_reset: bool,
+
+    // Caches por quadro: recriar texturas MSAA/profundidade e regenerar
+    // a malha da areia e o overlay a cada quadro custava caro no
+    // arrasto (flicker e falta de fluidez no Windows real).
+    frame_targets: Option<FrameTargets>,
+    sand_cache: Option<(SandKey, geometry::SandGeometry)>,
+    overlay_cache: Option<(String, Vec<OverlayVertex>)>,
+}
+
+/// Texturas MSAA + profundidade reutilizadas entre quadros do mesmo
+/// tamanho; só são recriadas quando a janela muda de tamanho.
+struct FrameTargets {
+    width: u32,
+    height: u32,
+    _depth_tex: wgpu::Texture,
+    depth_view: wgpu::TextureView,
+    _msaa_tex: Option<wgpu::Texture>,
+    msaa_view: Option<wgpu::TextureView>,
+}
+
+/// Chave quantizada da malha de areia: mudanças abaixo do limiar não
+/// regeneram a geometria na CPU.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct SandKey {
+    theta_milli: i32,
+    amount_milli: i32,
+    top_milli: i32,
+    flowing: bool,
 }
 
 fn create_buffer(
@@ -637,6 +668,9 @@ impl Gpu {
             last_time: None,
             was_flowing: false,
             particle_reset: true,
+            frame_targets: None,
+            sand_cache: None,
+            overlay_cache: None,
         }
     }
 
@@ -695,7 +729,16 @@ impl Gpu {
         }
         self.was_flowing = scene.flowing;
 
-        let sand = geometry::sand_mesh(scene);
+        let sand_key = SandKey {
+            theta_milli: (theta * 400.0).round() as i32,
+            amount_milli: (scene.sand_amount * 1000.0).round() as i32,
+            top_milli: (scene.sand_top * 1000.0).round() as i32,
+            flowing: scene.flowing,
+        };
+        let sand = match self.sand_cache.take() {
+            Some((key, cached)) if key == sand_key => cached,
+            _ => geometry::sand_mesh(scene),
+        };
         self.ensure_sand_capacity(sand.mesh.vertices.len(), sand.mesh.indices.len());
         if !sand.mesh.vertices.is_empty() {
             self.queue
@@ -704,7 +747,17 @@ impl Gpu {
                 .write_buffer(&self.sand_ib, 0, bytemuck::cast_slice(&sand.mesh.indices));
         }
 
-        let overlay = build_overlay(scene, width, height, &cam);
+        let overlay_key = format!(
+            "{width}x{height}|{}|{}|{:?}|{:?}",
+            (scene.lift * 50.0).round() as i32,
+            (theta * 200.0).round() as i32,
+            scene.hover_lines,
+            scene.panel,
+        );
+        let overlay = match self.overlay_cache.take() {
+            Some((key, cached)) if key == overlay_key => cached,
+            _ => build_overlay(scene, width, height, &cam),
+        };
         self.ensure_overlay_capacity(overlay.len());
         if !overlay.is_empty() {
             self.queue
@@ -794,40 +847,60 @@ impl Gpu {
                 .write_buffer(&self.sim_buf, 0, bytemuck::bytes_of(&sim));
         }
 
-        // Texturas MSAA + profundidade deste quadro.
-        let size = wgpu::Extent3d {
-            width: width.max(1),
-            height: height.max(1),
-            depth_or_array_layers: 1,
-        };
-        let depth_tex = self.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("profundidade"),
-            size,
-            mip_level_count: 1,
-            sample_count: self.sample_count,
-            dimension: wgpu::TextureDimension::D2,
-            format: DEPTH_FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        });
-        let depth_view = depth_tex.create_view(&wgpu::TextureViewDescriptor::default());
-        let msaa_view = if self.sample_count > 1 {
-            let tex = self.device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("msaa"),
+        // Texturas MSAA + profundidade: reutilizadas entre quadros do
+        // mesmo tamanho (recriar por quadro era custo puro no arrasto).
+        let targets_ok = self
+            .frame_targets
+            .as_ref()
+            .map(|t| t.width == width && t.height == height)
+            .unwrap_or(false);
+        if !targets_ok {
+            let size = wgpu::Extent3d {
+                width: width.max(1),
+                height: height.max(1),
+                depth_or_array_layers: 1,
+            };
+            let depth_tex = self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("profundidade"),
                 size,
                 mip_level_count: 1,
                 sample_count: self.sample_count,
                 dimension: wgpu::TextureDimension::D2,
-                format: self.format,
+                format: DEPTH_FORMAT,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
                 view_formats: &[],
                 texture_binding_view_dimension: None,
             });
-            Some(tex.create_view(&wgpu::TextureViewDescriptor::default()))
-        } else {
-            None
-        };
+            let depth_view = depth_tex.create_view(&wgpu::TextureViewDescriptor::default());
+            let (msaa_tex, msaa_view) = if self.sample_count > 1 {
+                let tex = self.device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some("msaa"),
+                    size,
+                    mip_level_count: 1,
+                    sample_count: self.sample_count,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: self.format,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                    view_formats: &[],
+                    texture_binding_view_dimension: None,
+                });
+                let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+                (Some(tex), Some(view))
+            } else {
+                (None, None)
+            };
+            self.frame_targets = Some(FrameTargets {
+                width,
+                height,
+                _depth_tex: depth_tex,
+                depth_view,
+                _msaa_tex: msaa_tex,
+                msaa_view,
+            });
+        }
+        let targets = self.frame_targets.as_ref().unwrap();
+        let depth_view = &targets.depth_view;
+        let msaa_view = &targets.msaa_view;
 
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -846,7 +919,7 @@ impl Gpu {
                     },
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &depth_view,
+                    view: depth_view,
                     depth_ops: Some(wgpu::Operations {
                         load: wgpu::LoadOp::Clear(1.0),
                         store: wgpu::StoreOp::Discard,
@@ -904,6 +977,8 @@ impl Gpu {
             }
         }
         self.queue.submit([encoder.finish()]);
+        self.sand_cache = Some((sand_key, sand));
+        self.overlay_cache = Some((overlay_key, overlay));
     }
 }
 
@@ -1330,6 +1405,15 @@ fn particles_supported(adapter: &wgpu::Adapter) -> bool {
 // Renderer de janela.
 // ---------------------------------------------------------------------
 
+/// Instância wgpu com DirectComposition no DX12: sem isso a
+/// swapchain comum ignora o alfa e aparece o retângulo branco atrás
+/// do objeto (a superfície de redirecionamento do GDI).
+fn create_instance() -> wgpu::Instance {
+    let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
+    descriptor.backend_options.dx12.presentation_system = wgpu::Dx12SwapchainKind::DxgiFromVisual;
+    wgpu::Instance::new(descriptor)
+}
+
 pub struct Renderer {
     window: Arc<winit::window::Window>,
     surface: wgpu::Surface<'static>,
@@ -1345,8 +1429,7 @@ impl Renderer {
         let width = size.width.max(1);
         let height = size.height.max(1);
 
-        let instance =
-            wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        let instance = create_instance();
         let surface = instance
             .create_surface(window.clone())
             .map_err(|e| format!("falha ao criar superfície wgpu: {e}"))?;
@@ -1369,16 +1452,30 @@ impl Renderer {
             .copied()
             .find(|f| f.has_srgb_suffix())
             .unwrap_or(caps.formats[0]);
+        // Alfa de verdade, nunca Auto/Inherit (resolvem para Opaque no
+        // DX12 e o fundo vira retângulo branco). A saída do shader já
+        // é pré-multiplicada, então PreMultiplied é o modo coerente.
         let alpha_mode = [
             wgpu::CompositeAlphaMode::PreMultiplied,
             wgpu::CompositeAlphaMode::PostMultiplied,
-            wgpu::CompositeAlphaMode::Inherit,
-            wgpu::CompositeAlphaMode::Auto,
         ]
         .into_iter()
         .find(|m| caps.alpha_modes.contains(m))
-        .unwrap_or(wgpu::CompositeAlphaMode::Auto);
-        let present_mode = if caps.present_modes.contains(&wgpu::PresentMode::Fifo) {
+        .unwrap_or_else(|| {
+            eprintln!(
+                "superfície sem alfa composto ({:?}); fundo pode ficar opaco",
+                caps.alpha_modes
+            );
+            caps.alpha_modes
+                .first()
+                .copied()
+                .unwrap_or(wgpu::CompositeAlphaMode::Auto)
+        });
+        // Mailbox quando disponível: fila de um quadro, menor latência
+        // no arrasto sem tearing; Fifo como reserva.
+        let present_mode = if caps.present_modes.contains(&wgpu::PresentMode::Mailbox) {
+            wgpu::PresentMode::Mailbox
+        } else if caps.present_modes.contains(&wgpu::PresentMode::Fifo) {
             wgpu::PresentMode::Fifo
         } else {
             caps.present_modes.first().copied().unwrap_or_default()
@@ -1391,7 +1488,7 @@ impl Renderer {
             width,
             height,
             present_mode,
-            desired_maximum_frame_latency: 2,
+            desired_maximum_frame_latency: 1,
             alpha_mode,
             view_formats: vec![],
         };
@@ -1430,6 +1527,16 @@ impl Renderer {
     }
 
     pub fn render(&mut self, scene: &SceneState) -> Result<(), String> {
+        // A janela pode ter nascido em tamanho físico diferente do
+        // configurado (DPI/tamanho salvo grande): sincroniza antes de
+        // apresentar, senão sobra área sem desenho atrás do objeto.
+        let inner = self.window.inner_size();
+        if inner.width > 0
+            && inner.height > 0
+            && (inner.width != self.width || inner.height != self.height)
+        {
+            self.resize(inner.width, inner.height);
+        }
         let frame = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame)
             | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
@@ -1464,8 +1571,7 @@ pub fn render_offscreen(scene: &SceneState, width: u32, height: u32) -> Result<V
     if width == 0 || height == 0 {
         return Err("dimensões inválidas para render_offscreen".to_string());
     }
-    let instance =
-        wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+    let instance = create_instance();
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
         power_preference: wgpu::PowerPreference::LowPower,
         force_fallback_adapter: false,
