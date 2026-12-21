@@ -16,7 +16,7 @@ use ampulheta_pomodoro::scene::{Panel, PanelRow, Rect, SceneState};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
-use winit::dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize};
+use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{CursorIcon, ResizeDirection, Window, WindowId, WindowLevel};
@@ -45,6 +45,13 @@ struct DragState {
     press_cursor: (f64, f64),
     start_outer: PhysicalPosition<i32>,
     moved: bool,
+    /// Arrasto nativo do Windows em curso (loop modal do sistema,
+    /// sincronizado com o DWM: sem o flicker de mover na mão).
+    native: bool,
+    /// O arrasto nativo falhou: cai para mover manualmente, coalescido
+    /// para um movimento por quadro em `update`.
+    native_failed: bool,
+    pending_outer: Option<PhysicalPosition<i32>>,
 }
 
 struct App {
@@ -72,6 +79,9 @@ struct App {
     last_fullscreen_check: Instant,
     started_at: Instant,
     enforcing_aspect: bool,
+    /// Posição mudou e ainda não foi gravada (gravar a cada evento de
+    /// movimento travava o arrasto com escrita em disco).
+    save_dirty: bool,
 }
 
 impl App {
@@ -112,6 +122,7 @@ impl App {
             last_fullscreen_check: Instant::now(),
             started_at: Instant::now(),
             enforcing_aspect: false,
+            save_dirty: false,
         }
     }
 
@@ -555,7 +566,25 @@ impl App {
             self.save();
         }
 
+        if self.save_dirty
+            && self.dragging.is_none()
+            && now.duration_since(self.last_save) >= Duration::from_millis(400)
+        {
+            self.save_dirty = false;
+            self.save();
+        }
+        // Arrasto manual (reserva): um movimento por quadro, não um
+        // por evento de mouse.
+        if let Some(drag) = &mut self.dragging {
+            if let Some(pos) = drag.pending_outer.take() {
+                if let Some(window) = &self.window {
+                    window.set_outer_position(pos);
+                }
+            }
+        }
+
         let active = self.pomodoro.state == RunState::Running
+            || self.dragging.is_some()
             || self.anim.is_some()
             || self.wobble != 0.0
             || self.lift > 0.001
@@ -621,8 +650,13 @@ impl ApplicationHandler for App {
             .with_transparent(true)
             .with_decorations(false)
             .with_resizable(true)
-            .with_inner_size(LogicalSize::new(width as f64, height as f64))
-            .with_position(LogicalPosition::new(ws.x as f64, ws.y as f64))
+            // Nasce oculta: só aparece depois do primeiro quadro
+            // transparente apresentado (sem flash/retângulo branco).
+            .with_visible(false)
+            // Tamanho/posição salvos são físicos; aplicar como lógicos
+            // dessincronizava a swapchain em telas com escala.
+            .with_inner_size(PhysicalSize::new(width, height))
+            .with_position(PhysicalPosition::new(ws.x, ws.y))
             .with_window_level(if self.settings.always_on_top {
                 WindowLevel::AlwaysOnTop
             } else {
@@ -631,7 +665,12 @@ impl ApplicationHandler for App {
         #[cfg(windows)]
         {
             use winit::platform::windows::WindowAttributesExtWindows;
-            attrs = attrs.with_skip_taskbar(true);
+            attrs = attrs
+                .with_skip_taskbar(true)
+                // Sem a superfície de redirecionamento branca do GDI
+                // atrás do objeto (só pode ser definido na criação).
+                .with_no_redirection_bitmap(true)
+                .with_undecorated_shadow(false);
         }
         let window = match event_loop.create_window(attrs) {
             Ok(window) => Arc::new(window),
@@ -655,6 +694,14 @@ impl ApplicationHandler for App {
         }
         self.platform = Some(Platform::new(&window));
         self.window = Some(window);
+        // Primeiro quadro antes de mostrar a janela.
+        let scene = self.scene();
+        if let Some(renderer) = &mut self.renderer {
+            let _ = renderer.render(&scene);
+        }
+        if let Some(window) = &self.window {
+            window.set_visible(true);
+        }
         self.refresh_menu();
         if self.settings.start_with_windows {
             if let Some(platform) = &self.platform {
@@ -699,7 +746,9 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::Moved(_) => {
-                self.save();
+                // Não grava em disco a cada evento: marca e o update
+                // grava com debounce (era causa do arrasto travado).
+                self.save_dirty = true;
             }
             WindowEvent::CursorMoved { position, .. } => {
                 let prev = self.cursor;
@@ -732,22 +781,45 @@ impl ApplicationHandler for App {
                     } else {
                         window.set_cursor(CursorIcon::Grab);
                     }
-                    window.request_redraw();
+                    if self.panel_open {
+                        window.request_redraw();
+                    }
                 }
+                let mut start_native = false;
                 if let Some(drag) = &mut self.dragging {
                     let dx = position.x - drag.press_cursor.0;
                     let dy = position.y - drag.press_cursor.1;
-                    if dx.abs() + dy.abs() > 3.0 {
+                    if dx.abs() + dy.abs() > 5.0 {
                         drag.moved = true;
                     }
-                    if drag.moved {
+                    if drag.moved && !drag.native {
                         self.tilt = (dx as f32 * 0.0006).clamp(-0.06, 0.06);
-                        if let Some(window) = &self.window {
-                            window.set_outer_position(PhysicalPosition::new(
-                                drag.start_outer.x + dx as i32,
-                                drag.start_outer.y + dy as i32,
+                        if drag.native_failed {
+                            drag.pending_outer = Some(PhysicalPosition::new(
+                                drag.start_outer.x + dx.round() as i32,
+                                drag.start_outer.y + dy.round() as i32,
                             ));
+                        } else {
+                            start_native = true;
                         }
+                    }
+                }
+                if start_native {
+                    // Arrasto nativo: o Windows move a janela no loop
+                    // modal dele, sincronizado com a composição.
+                    self.cursor_still_since = None;
+                    self.lift = 1.0;
+                    let ok = self
+                        .window
+                        .as_ref()
+                        .map(|w| w.drag_window().is_ok())
+                        .unwrap_or(false);
+                    if let Some(drag) = &mut self.dragging {
+                        drag.native = ok;
+                        drag.native_failed = !ok;
+                    }
+                    if let Some(window) = &self.window {
+                        window.request_redraw();
                     }
                 }
             }
@@ -783,6 +855,9 @@ impl ApplicationHandler for App {
                                 press_cursor: (x, y),
                                 start_outer,
                                 moved: false,
+                                native: false,
+                                native_failed: false,
+                                pending_outer: None,
                             });
                             window.set_cursor(CursorIcon::Grabbing);
                         }
