@@ -1,0 +1,78 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    name: Windows (build, testes, clippy, artefatos)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Instalar Rust estável
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Cache do Cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Formatação
+        run: cargo fmt --all -- --check
+
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Testes
+        run: cargo test --all-targets
+
+      - name: Build release
+        run: cargo build --release --bin ampulheta-pomodoro
+
+      - name: Preparar executável portátil
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/release/ampulheta-pomodoro.exe dist/ampulheta-pomodoro.exe
+
+      - name: Instalar Inno Setup
+        run: choco install innosetup --no-progress -y
+
+      - name: Gerar instalador
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          & $iscc installer\ampulheta-pomodoro.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Publicar artefatos
+        uses: actions/upload-artifact@v4
+        with:
+          name: ampulheta-pomodoro-windows
+          path: |
+            dist/ampulheta-pomodoro.exe
+            dist/AmpulhetaPomodoro-Setup.exe
+          if-no-files-found: error
+
+      # A primeira publicação na main gera a release v1.0.0 com instalador e
+      # portátil; pushes seguintes atualizam os arquivos da mesma release.
+      - name: Publicar release v1.0.0
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view v1.0.0 --repo $env:GITHUB_REPOSITORY 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create v1.0.0 --repo $env:GITHUB_REPOSITORY --title "Ampulheta Pomodoro v1.0.0" --notes "Ampulheta Pomodoro: apenas a ampulheta 3D na tela, fundo transparente.`n`n- AmpulhetaPomodoro-Setup.exe: instalador oficial (menu Iniciar e desinstalador limpo; iniciar com o Windows desligado por padrão).`n- ampulheta-pomodoro.exe: executável portátil, sem instalar.`n`nSem certificado de assinatura pago, o SmartScreen pode mostrar editor desconhecido na primeira execução: Mais informações, Executar assim mesmo."
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          gh release upload v1.0.0 dist/AmpulhetaPomodoro-Setup.exe dist/ampulheta-pomodoro.exe --repo $env:GITHUB_REPOSITORY --clobber
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

@@ -1,0 +1,65 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag da release (ex.: v1.0.0)"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Instalador e portátil
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Instalar Rust estável
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache do Cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Testes
+        run: cargo test --all-targets
+
+      - name: Build release
+        run: cargo build --release --bin ampulheta-pomodoro
+
+      - name: Preparar executável portátil
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/release/ampulheta-pomodoro.exe dist/ampulheta-pomodoro.exe
+
+      - name: Instalar Inno Setup
+        run: choco install innosetup --no-progress -y
+
+      - name: Gerar instalador
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          & $iscc installer\ampulheta-pomodoro.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Publicar release com instalador e portátil
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          name: Ampulheta Pomodoro ${{ inputs.tag || github.ref_name }}
+          generate_release_notes: true
+          body: |
+            Ampulheta Pomodoro: apenas a ampulheta 3D na tela, fundo transparente.
+
+            - `AmpulhetaPomodoro-Setup.exe`: instalador oficial (menu Iniciar e desinstalador limpo; iniciar com o Windows desligado por padrão).
+            - `ampulheta-pomodoro.exe`: executável portátil, sem instalar.
+
+            Sem certificado de assinatura pago, o SmartScreen pode mostrar "editor desconhecido" na primeira execução: Mais informações → Executar assim mesmo.
+          files: |
+            dist/AmpulhetaPomodoro-Setup.exe
+            dist/ampulheta-pomodoro.exe
