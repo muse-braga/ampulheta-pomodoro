@@ -3,7 +3,7 @@
 ; desligado por padrão (ligável nas configurações do app).
 
 #define AppName "Ampulheta Pomodoro"
-#define AppVersion "1.0.0"
+#define AppVersion "1.0.1"
 #define AppPublisher "Matheus Braga Almeida"
 #define AppExeName "ampulheta-pomodoro.exe"
 #define AppURL "https://github.com/matheusbragaalmeida/ampulheta-pomodoro"
