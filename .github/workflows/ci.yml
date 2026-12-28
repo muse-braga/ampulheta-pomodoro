@@ -61,18 +61,18 @@ jobs:
             dist/AmpulhetaPomodoro-Setup.exe
           if-no-files-found: error
 
-      # A primeira publicação na main gera a release v1.0.0 com instalador e
+      # A primeira publicação na main gera a release v1.0.1 com instalador e
       # portátil; pushes seguintes atualizam os arquivos da mesma release.
-      - name: Publicar release v1.0.0
+      - name: Publicar release v1.0.1
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view v1.0.0 --repo $env:GITHUB_REPOSITORY 2>$null
+          gh release view v1.0.1 --repo $env:GITHUB_REPOSITORY 2>$null
           if ($LASTEXITCODE -ne 0) {
-            gh release create v1.0.0 --repo $env:GITHUB_REPOSITORY --title "Ampulheta Pomodoro v1.0.0" --notes "Ampulheta Pomodoro: apenas a ampulheta 3D na tela, fundo transparente.`n`n- AmpulhetaPomodoro-Setup.exe: instalador oficial (menu Iniciar e desinstalador limpo; iniciar com o Windows desligado por padrão).`n- ampulheta-pomodoro.exe: executável portátil, sem instalar.`n`nSem certificado de assinatura pago, o SmartScreen pode mostrar editor desconhecido na primeira execução: Mais informações, Executar assim mesmo."
+            gh release create v1.0.1 --repo $env:GITHUB_REPOSITORY --title "Ampulheta Pomodoro v1.0.1" --notes "Ampulheta Pomodoro: apenas a ampulheta 3D na tela, fundo transparente.`n`n- AmpulhetaPomodoro-Setup.exe: instalador oficial (menu Iniciar e desinstalador limpo; iniciar com o Windows desligado por padrão).`n- ampulheta-pomodoro.exe: executável portátil, sem instalar.`n`nSem certificado de assinatura pago, o SmartScreen pode mostrar editor desconhecido na primeira execução: Mais informações, Executar assim mesmo."
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
-          gh release upload v1.0.0 dist/AmpulhetaPomodoro-Setup.exe dist/ampulheta-pomodoro.exe --repo $env:GITHUB_REPOSITORY --clobber
+          gh release upload v1.0.1 dist/AmpulhetaPomodoro-Setup.exe dist/ampulheta-pomodoro.exe --repo $env:GITHUB_REPOSITORY --clobber
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
