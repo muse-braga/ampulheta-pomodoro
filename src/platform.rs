@@ -411,9 +411,9 @@ mod win {
         ///   jogo/vídeo em tela cheia (exclusiva ou borderless) não tem;
         /// - retângulo da janela cobrindo o retângulo inteiro do monitor
         ///   onde ela está (tolerância de 2 px para arredondamentos).
-        /// Limite conhecido: app borderless maximizado manualmente sobre o
-        /// monitor inteiro, sem caption, conta como tela cheia — que é
-        /// justamente o comportamento desejado para esconder a ampulheta.
+        ///   Limite conhecido: app borderless maximizado manualmente sobre o
+        ///   monitor inteiro, sem caption, conta como tela cheia — que é
+        ///   justamente o comportamento desejado para esconder a ampulheta.
         pub fn other_app_fullscreen(&self) -> bool {
             unsafe {
                 let fg = GetForegroundWindow();
